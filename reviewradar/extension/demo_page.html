@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ShopFast — EliteGlow LED Face Mask (ReviewRadar demo page)</title>
+  <style>
+    body { font: 15px/1.5 -apple-system, Segoe UI, Roboto, sans-serif; max-width: 760px;
+      margin: 0 auto; padding: 24px; color: #222; }
+    h1 { margin: 0 0 2px; } .meta { color: #666; margin: 0 0 16px; }
+    .buy { background: #ff9900; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+    #scanbtn { background: #1c1c22; color: #fff; border: none; padding: 10px 18px; border-radius: 6px;
+      font-weight: 700; cursor: pointer; margin-left: 8px; }
+    .review { border-top: 1px solid #eee; padding: 12px 0; position: relative; }
+    .stars { color: #e8a400; font-weight: 700; }
+    .who { color: #888; font-size: 12px; }
+    #result { position: sticky; top: 0; background: #fff; }
+    .note { background: #fff7e6; border: 1px solid #ffe0a3; padding: 10px 12px; border-radius: 6px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>EliteGlow LED Face Mask</h1>
+  <p class="meta" id="meta">Loading reviews…</p>
+  <button class="buy">Add to cart</button>
+  <button id="scanbtn">⭐ Scan with ReviewRadar</button>
+  <div id="result"></div>
+
+  <p class="note">This is a <b>self-contained demo page</b> for ReviewRadar's Live Fire.
+  The reviews below are synthetic and contain a deliberately planted coordinated campaign
+  (a reused template skeleton + a launch-week 5★ burst from thin accounts). Start the engine
+  with <code>reviewradar serve</code>, then click <b>Scan</b> — or load the MV3 extension and
+  use its floating button. (A single page has no cross-product data, so the <i>ring</i> signal
+  can't fire here; that's expected.)</p>
+
+  <h2>Reviews</h2>
+  <div id="reviews"></div>
+
+  <script>
+    // --- build a planted review set (coordinated cluster + burst + organic) ----
+    const SPIN = {
+      bought: ["bought", "purchased", "got"],
+      happy: ["happy", "pleased", "satisfied", "impressed"],
+      great: ["great", "perfectly", "flawlessly"],
+      amazing: ["amazing", "excellent", "outstanding", "fantastic"],
+      rec: ["highly recommend", "would recommend", "definitely recommend"],
+      all: ["everyone", "anyone", "all my friends"],
+      really: ["really", "very", "so", "absolutely"],
+    };
+    let seed = 42;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    const spun = () =>
+      `I ${pick(SPIN.bought)} this mask and I am ${pick(SPIN.really)} ${pick(SPIN.happy)}. ` +
+      `It works ${pick(SPIN.great)} and the quality is ${pick(SPIN.amazing)}. ${pick(SPIN.rec)} to ${pick(SPIN.all)}!`;
+
+    const ORGANIC = [
+      "Used it 10 minutes a night for 3 weeks; my skin texture is a bit smoother but not dramatic.",
+      "The strap broke after 5 days. The 7 LED colors are fine but build quality is poor.",
+      "Decent for the price. Battery lasts about 90 minutes per charge. Wish the eye holes were bigger.",
+      "Returned it — gave me a mild headache after 15 minutes, too tight around the nose.",
+      "Skeptical at first but the red light setting genuinely helped my jawline redness over a month.",
+      "It's okay. Heavier than expected at 1.2 lbs, and the cord is only 4 ft so I have to sit by the outlet.",
+      "My dermatologist said it's harmless but don't expect miracles. Comfortable enough.",
+      "Three stars: works, but the app pairing failed twice and support took a week to reply.",
+    ];
+
+    const reviews = [];
+    const LAUNCH = "2026-03-03";
+    // burst window: 18 templated 5-star reviews from thin accounts over 9 days
+    for (let i = 0; i < 18; i++) {
+      const d = new Date("2026-03-06T00:00:00Z");
+      d.setDate(d.getDate() + Math.floor(rnd() * 9));
+      reviews.push({ reviewer_id: "thinacct_" + (1000 + i), rating: 5,
+        timestamp: d.toISOString(), text: spun(), verified_purchase: false });
+    }
+    // organic reviews spread over months
+    for (let i = 0; i < 22; i++) {
+      const d = new Date("2026-03-03T00:00:00Z");
+      d.setDate(d.getDate() + Math.floor(rnd() * 160));
+      reviews.push({ reviewer_id: "buyer_" + Math.floor(rnd() * 9000), rating: 1 + Math.floor(rnd() * 5),
+        timestamp: d.toISOString(), text: ORGANIC[i % ORGANIC.length], verified_purchase: rnd() < 0.8 });
+    }
+    // expose for the extension content script
+    window.__REVIEWRADAR_REVIEWS__ = reviews;
+
+    // render
+    const box = document.getElementById("reviews");
+    reviews.forEach((r) => {
+      const el = document.createElement("div");
+      el.className = "review";
+      el.setAttribute("data-rr-review", "1");
+      el.innerHTML = '<span class="stars">' + "★".repeat(Math.round(r.rating)) + '</span> ' +
+        '<span class="who">' + r.reviewer_id + (r.verified_purchase ? " · Verified" : "") +
+        " · " + r.timestamp.slice(0, 10) + "</span><div>" + r.text + "</div>";
+      box.appendChild(el);
+    });
+    const avg = (reviews.reduce((a, r) => a + r.rating, 0) / reviews.length).toFixed(1);
+    document.getElementById("meta").textContent =
+      reviews.length + " reviews · " + avg + "★ · launched " + LAUNCH;
+
+    // --- inline scan (works without the extension) ----------------------------
+    document.getElementById("scanbtn").addEventListener("click", async () => {
+      const result = document.getElementById("result");
+      result.innerHTML = '<p>Scanning…</p>';
+      try {
+        const resp = await fetch("http://127.0.0.1:8000/scan", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ product_id: location.href, reviews }),
+        });
+        const data = await resp.json();
+        const ps = data[0];
+        const colors = { coordinated: "#b0281c", look: "#b07d00", clean: "#2e7d4f" };
+        const ev = ["template", "burst", "account", "prose"]
+          .map((k) => ps.signals[k] && ps.signals[k].evidence[0])
+          .filter(Boolean).map((e) => "<li>" + e + "</li>").join("");
+        result.innerHTML =
+          '<div style="background:' + colors[ps.band] + ';color:#fff;padding:14px;border-radius:8px;margin:14px 0">' +
+          '<b style="font-size:22px">' + ps.suspicion.toFixed(2) + " " + ps.band.toUpperCase() + "</b> — " +
+          ps.headline + (ps.floored ? " · <i>floored: " + (ps.floor_reason || "") + "</i>" : "") +
+          "<ul>" + ev + "<li><i>ring signal needs cross-product data (one page can't show it)</i></li></ul></div>";
+      } catch (e) {
+        result.innerHTML = '<p class="note">Engine offline. Run <code>reviewradar serve</code> on port 8000, then retry.</p>';
+      }
+    });
+  </script>
+</body>
+</html>

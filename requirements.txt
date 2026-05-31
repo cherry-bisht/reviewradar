@@ -1,0 +1,18 @@
+# ReviewRadar — the core engine needs NOTHING here; it runs on the Python stdlib.
+# These are OPTIONAL accelerators / extras. Install what you want:
+#
+#   pip install -r requirements.txt        # everything, the "production" path
+#   pip install datasketch networkx        # just the fast MinHash + graph path
+#
+# Each module auto-detects these and falls back to a pure-stdlib implementation
+# when they are absent, so the CLI, bake-off, and demo all work with none of them.
+
+# Signal 1 — faster MinHash/LSH (stdlib fallback in features/template.py)
+datasketch>=1.6
+# Signal 3 — graph / connected components (stdlib fallback in features/ring.py)
+networkx>=3.0
+# api.py — local scoring server for the extension (stdlib http.server fallback)
+fastapi>=0.110
+uvicorn[standard]>=0.27
+# optional: Signal 5 ML path / robust burst baseline experiments
+# scikit-learn>=1.3
