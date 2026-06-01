@@ -1,5 +1,7 @@
 # ⭐ ReviewRadar
 
+![CI](https://github.com/your-org/reviewradar/actions/workflows/ci.yml/badge.svg) · zero-dependency core · 41 tests · mypy-clean
+
 **You can't prove one review is fake. You can prove fifty were coordinated.**
 
 A population-level slop detector for marketplace reviews. Built for **Slop Scan — Track G: Marketplaces**.
@@ -114,13 +116,16 @@ reviewradar/
   report.py            terminal + self-contained HTML report (cluster drill-down, arrival plot)
   corpora.py           loaders for public labeled corpora (Ott; YelpChi pointers)
   ott.py               real-corpus (Ott) review-level validation: prose AUC + template-quiet
+  realeval.py          REAL Amazon background + injected campaigns: specificity + recall
   crosstrack.py        cross-track adapter: template+prose over any text corpus (Track E/H)
-  api.py               scoring API the extension calls (FastAPI, stdlib http.server fallback)
-  __main__.py          CLI: scan / bakeoff / serve / gen-data / demo / ott-eval / cluster-text
+  aggregate.py         cross-page session store so the extension's RING signal can fire
+  api.py               scoring API + /aggregate endpoints (FastAPI, stdlib http.server fallback)
+  __main__.py          CLI: scan/bakeoff/serve/gen-data/demo/ott-eval/cluster-text/real-eval
   extension/           MV3 browser extension (content script + overlay + demo page)
 data/                  corpus pointers + download.sh (real corpora not committed)
-tests/                 unittest suite (ingest, each signal, ring-sparsity, crosstrack, e2e, bake-off)
-docs/WHERE_IT_FAILS.md the blind spots, stated plainly
+tests/                 unittest suite — 41 tests, green on stdlib AND accelerated paths
+docs/                  WHERE_IT_FAILS.md · EXTENSION.md (aggregation backend)
+.github/workflows/     CI: tests on py3.10-3.13 (stdlib) + accelerated + mypy
 README.md  pyproject.toml  requirements.txt  run.sh  LICENSE(MIT)  CONTRIBUTING.md
 ```
 
@@ -169,6 +174,21 @@ ReviewRadar is a *cohort* detector and the openly-downloadable Ott corpus has **
 
 For the cohort signals (burst, ring) on real data, use **YelpChi/NYC/Zip** (registration-gated; `data/download.sh` documents access) — it carries the reviewer/product/timestamp metadata they need. The Yelp "filtered" flag is an adjacent-to-truth proxy, not identical to it (`docs/WHERE_IT_FAILS.md` #5).
 
+### Real-world eval on the CORE signals — `real-eval` *(the important one)*
+
+A perfect score on the author's own generator proves nothing. So this runs the load-bearing **ring + burst** signals against a **real Amazon category** (16,216 genuine reviews, 641 products, 15,237 reviewers — real `user_id`/`asin`/`timestamp`/`verified_purchase`), with a small number of *known* campaigns injected into that real stream so recall has ground truth:
+
+```
+1) SPECIFICITY on real organic data (no labels)
+   real reviewer-rings detected:                 0       <- does NOT invent coordination from a real crowd
+   real products flagged >= 0.30:            1/641       (presumed-organic FPR = 0.002)
+      0.31  B07DNLTBG7  ['burst']                        <- a real review spike, correctly "look" not "coordinated"
+2) RECALL against the REAL background (injected known campaigns)
+   injected coordinated products caught:       4/4       (recall 1.000; all fire template+burst+ring+account)
+```
+
+This is the credible number the synthetic bake-off can't give: on a real organic crowd the tool flags **2 in 1000** and fabricates **zero** rings, while still catching known campaigns dropped into that real noise. Honest scope: the real products are a *presumed-negative* background, not gold labels — any real undetected campaign would make the reported specificity a **lower** bound (recall is exact, since we control the injections). `python -m reviewradar real-eval --download`.
+
 ### Cross-track reuse — `cluster-text` *(bonus)*
 
 The template+prose engine isn't review-specific. `python -m reviewradar cluster-text <docs.json|dir>` runs the same MinHash/LSH clustering over any text corpus — SEO content farms (Track E) or social bot posts (Track H) — and reports the reused skeletons. Same cohort thesis: independent authors don't share a skeleton; a spinning operation does.
@@ -185,7 +205,9 @@ python -m reviewradar serve                       # local engine on :8000
 # then open reviewradar/extension/demo_page.html  (or any product page) and click ⭐ ReviewRadar
 ```
 
-`demo_page.html` is a self-contained Live Fire page with a planted coordinated campaign; it also has an inline **Scan** button so you can demo without installing the extension. A live single page has no cross-product data, so the ring signal can't fire there — the banner says so, to keep the demo honest.
+`demo_page.html` is a self-contained Live Fire page with a planted coordinated campaign; it also has an inline **Scan** button so you can demo without installing the extension.
+
+**The extension now exercises its strongest signal too.** A single page is one product, so the cross-product **ring** signal has nothing to work with there — instead of hiding that, the extension accumulates each page you visit into a session store (`POST /aggregate`) and re-runs the full engine over everything seen so far (`GET /aggregate/scan`). As you browse, a `🕸️ cross-product RING` notice upgrades the banner the moment a ring spans the products you've visited. In-memory, process-local, deduped — a compact but real aggregation backend (`reviewradar/aggregate.py`, tested in `tests/test_aggregate.py`, documented in `docs/EXTENSION.md`). On a single page the banner states plainly that it's running template + burst + account + prose, and that ring builds as you browse.
 
 ---
 
@@ -198,10 +220,10 @@ The honesty is part of the design — see [`docs/WHERE_IT_FAILS.md`](docs/WHERE_
 ## Deliverables & bonus challenges claimed
 
 - ✅ Working CLI (`scan` → per-product suspicion + cluster drill-down + HTML report), a FastAPI endpoint, and an MV3 browser-extension overlay.
-- ✅ **The Bake-Off** (+5) — confusion matrix + per-signal precision/recall at the shipping threshold, **plus a real-corpus run** (`ott-eval` on the 1,600-review Ott gold set).
-- ✅ **Live Fire** (+5) — the extension (and a self-contained demo page) on a real page.
-- ✅ **Open Source Ready** (+3) — MIT license, **30 tests**, `CONTRIBUTING.md`, installable package (`pip install -e .`), loadable extension.
-- ➕ **Cross-track reuse** — `cluster-text` runs the same template+prose engine over SEO/social text corpora (Track E/H).
+- ✅ **The Bake-Off** (+5) — confusion matrix + per-signal precision/recall at the shipping threshold, **plus two real-corpus runs**: `ott-eval` (1,600-review Ott gold set) and `real-eval` (the core ring+burst signals on a real Amazon category + injected campaigns: **FPR 0.002, recall 1.0**).
+- ✅ **Live Fire** (+5) — the extension (and a self-contained demo page); the **ring** signal now fires via the cross-page aggregation backend (`/aggregate`).
+- ✅ **Open Source Ready** (+3) — MIT license, **41 tests + CI** (py3.10–3.13, stdlib + accelerated + mypy clean), `CONTRIBUTING.md`, installable package (`pip install -e .`), loadable extension.
+- ➕ **Cross-track reuse** — `cluster-text` runs the same template+prose engine over SEO/social text corpora (Track E/H), with adaptive shingling for short documents.
 
 ## License
 

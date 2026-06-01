@@ -108,7 +108,8 @@
       '<div class="rr-body"><b>ReviewRadar</b> scanned ' + n + ' visible reviews &middot; ' +
       escapeHtml(ps.headline) + (ps.floored ? ' &middot; <i>floored: ' + escapeHtml(ps.floor_reason || '') + '</i>' : '') +
       '<ul>' + ev.map((e) => '<li>' + escapeHtml(e) + '</li>').join("") +
-      '<li class="rr-note">ring signal needs cross-product data (not available from one page)</li></ul></div>' +
+      '<li class="rr-note">this page fires template + burst + account + prose; ' +
+      'the cross-product <b>ring</b> signal builds as you browse →</li></ul></div>' +
       '<button id="rr-close">×</button>';
     document.getElementById("rr-close").onclick = () => el.remove();
   }
@@ -142,6 +143,7 @@
     if (!items.length) { toast("ReviewRadar: no reviews found on this page."); return; }
     const payload = { product_id: location.href, reviews: items.map((i) => i.review) };
     toast("ReviewRadar: scanning " + items.length + " reviews ...");
+    // 1) score THIS page in isolation (template/burst/account/prose fire here)
     chrome.runtime.sendMessage({ type: "scan", payload }, (resp) => {
       if (!resp || !resp.ok) {
         toast("ReviewRadar: engine offline. Run `reviewradar serve` (port 8000). " +
@@ -150,10 +152,42 @@
       }
       const scores = resp.data;
       if (!Array.isArray(scores) || !scores.length) { toast("ReviewRadar: no score returned."); return; }
-      const ps = scores[0];
-      renderBanner(ps, items.length);
-      badgeClusters(ps, items);
+      renderBanner(scores[0], items.length);
+      badgeClusters(scores[0], items);
     });
+    // 2) accumulate across pages so the cross-product RING signal can surface
+    chrome.runtime.sendMessage({ type: "aggregate", payload }, (resp) => {
+      if (!resp || !resp.ok) return;
+      const here = (resp.scores || []).find((p) => p.product_id === location.href);
+      const ringHit = here && here.signals && here.signals.ring && here.signals.ring.score > 0;
+      const s = resp.summary || {};
+      if (ringHit) {
+        updateRingNotice(here, s);
+      } else {
+        updateRingNotice(null, s);
+      }
+    });
+  }
+
+  function updateRingNotice(ringPs, summary) {
+    const banner = document.getElementById("rr-banner");
+    if (!banner) return;
+    let note = document.getElementById("rr-ring-note");
+    if (!note) {
+      note = document.createElement("div");
+      note.id = "rr-ring-note";
+      note.className = "rr-ring-note";
+      banner.querySelector(".rr-body").appendChild(note);
+    }
+    const seen = "session: " + (summary.products || 0) + " products / " +
+                 (summary.reviewers || 0) + " reviewers seen";
+    if (ringPs && ringPs.signals.ring.evidence && ringPs.signals.ring.evidence.length) {
+      note.innerHTML = "🕸️ <b>cross-product RING</b> — " +
+        ringPs.signals.ring.evidence[0] + " &middot; <span class='rr-dim'>" + seen + "</span>";
+    } else {
+      note.innerHTML = "<span class='rr-dim'>no cross-product ring yet &middot; " + seen +
+        " &middot; visit more products this session to let the ring signal build</span>";
+    }
   }
 
   const fab = document.createElement("button");

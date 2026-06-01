@@ -190,8 +190,12 @@ def cluster(reviews: list[Review], product_name: str | None = None,
             "avg_jaccard": round(avg_j, 3),
             "representative": rep,
         })
-    clusters.sort(key=lambda c: c["size"], reverse=True)
+    clusters.sort(key=_cluster_size, reverse=True)
     return clusters
+
+
+def _cluster_size(c: dict) -> int:
+    return int(c["size"])
 
 
 def analyze(reviews: list[Review], product_name: str | None = None,

@@ -47,6 +47,32 @@ class TestCrossTrack(unittest.TestCase):
         self.assertGreaterEqual(biggest["size"], 3)
         self.assertTrue(all(m.startswith("s") for m in biggest["members"]))
 
+    def test_short_seo_template_clusters_adaptively(self):
+        """Regression: a 3-doc SHORT SEO template clustered 0 at the old fixed
+        (k=4, min_cluster=3) settings (post-normalisation Jaccard ~0.36 < 0.5) but
+        must cluster under the adaptive defaults (shorter k + min_cluster=2)."""
+        short = [
+            "Top 10 best wireless earbuds under 50 dollars for running in 2026 reviewed",
+            "Top 10 best wireless earbuds under 50 dollars for gym workouts in 2026 reviewed",
+            "Top 10 best wireless earbuds under 50 dollars for commuting in 2026 reviewed",
+        ]
+        docs = [(f"s{i}", t) for i, t in enumerate(short)]
+        # old behaviour misses it
+        old = crosstrack.analyze_documents(docs, shingle_k=4, min_cluster_size=3)
+        self.assertEqual(len(old.clusters), 0)
+        # adaptive defaults catch it
+        new = crosstrack.analyze_documents(docs)
+        self.assertTrue(new.clusters, "short SEO template should cluster adaptively")
+        self.assertGreaterEqual(new.clusters[0]["size"], 3)
+
+    def test_adaptive_k_picks_smaller_for_short_docs(self):
+        short = [("a", "best cheap vpn deals reviewed")]
+        long = [("a", " ".join(["sentence number %d about durability" % i for i in range(40)]))]
+        self.assertEqual(crosstrack._adaptive_shingle_k(short, None), 2)
+        self.assertEqual(crosstrack._adaptive_shingle_k(long, None), 4)
+        # explicit request always wins
+        self.assertEqual(crosstrack._adaptive_shingle_k(short, 4), 4)
+
     def test_load_documents_json_strings(self, ):
         import json, tempfile, os
         fd, path = tempfile.mkstemp(suffix=".json")

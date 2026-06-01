@@ -66,10 +66,19 @@ class Scanner:
         floor_reason = None
 
         floor, reason = self._coordination_floor(sigs, n)
-        if floor > suspicion:
-            suspicion = floor
-            floored = True
-            floor_reason = reason
+        corroboration = 0.0
+        if floor > 0.0:
+            # Corroboration stacks ABOVE the floor: a verifiable structure sets the
+            # floor, and every *additional* independent signal that fires pushes the
+            # score up into the headroom, so ring+burst+template reads hotter than
+            # ring alone. This only ever raises an already-flagged product, so it
+            # cannot create a false positive (a clean product is never floored).
+            corroboration = self._corroboration_bonus(sigs, floor, trigger_reason=reason)
+            floored_value = min(1.0, floor + corroboration)
+            if floored_value > suspicion:
+                suspicion = floored_value
+                floored = True
+                floor_reason = reason
 
         sparse = n < self.cfg.sparse_min_reviews
         if sparse:
@@ -93,8 +102,37 @@ class Scanner:
             floor_reason=floor_reason,
             sparse=sparse,
         )
+        if floored and corroboration > 0.005:
+            ps.floor_reason = f"{floor_reason} (+{corroboration:.2f} from corroborating signals)"
         ps.headline = self._headline(ps)
         return ps
+
+    # signals that count as independent corroboration (structural + behavioral +
+    # statistical) — prose is excluded (lowest-trust, per-review stylistic).
+    _CORROB_SIGNALS = ("template", "burst", "ring", "account")
+
+    def _corroboration_bonus(self, sigs: dict[str, SignalScore], floor: float,
+                             trigger_reason: str | None) -> float:
+        """Bonus added on top of the floor, scaled by how many OTHER signals fire.
+
+        The signal that set the floor is the 'trigger'; only the *remaining* firing
+        signals add to the bonus, so a single-signal hit stays exactly at the floor
+        while a multi-signal hit climbs toward 1.0. The bonus consumes the headroom
+        between the floor and 1.0, so it can never lower a score or cross a band
+        downward."""
+        firing = [(k, sigs[k].score) for k in self._CORROB_SIGNALS if sigs[k].score >= 0.30]
+        if not firing:
+            return 0.0
+        trigger = "ring" if (trigger_reason and "ring" in trigger_reason) else (
+            "template" if (trigger_reason and "template" in trigger_reason) else None)
+        # extra strength = sum of firing-signal scores, minus the trigger's own score
+        extra = sum(s for k, s in firing if k != trigger)
+        if extra <= 0:
+            return 0.0
+        headroom = 1.0 - floor
+        # two strongly-corroborating signals (~score 1.0 each) consume ~the full
+        # headroom; one moderate signal consumes a fraction. Saturating, bounded.
+        return headroom * min(1.0, extra / 2.0)
 
     def _coordination_floor(self, sigs: dict[str, SignalScore], n: int) -> tuple[float, str | None]:
         """Only *verifiable structural* signals (ring, template) may floor a score —

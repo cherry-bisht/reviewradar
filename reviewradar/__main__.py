@@ -81,10 +81,20 @@ def _cmd_ott(args) -> int:
 
 def _cmd_clustertext(args) -> int:
     from . import crosstrack
-    argv = [args.path, "--k", str(args.k), "--threshold", str(args.threshold)]
+    argv = [args.path, "--threshold", str(args.threshold)]
+    if args.k is not None:
+        argv += ["--k", str(args.k)]
     if args.json:
         argv += ["--json", args.json]
     return crosstrack.main(argv)
+
+
+def _cmd_realeval(args) -> int:
+    from . import realeval
+    argv = ["--base", args.base, "--campaigns", str(args.campaigns)]
+    if args.download:
+        argv.append("--download")
+    return realeval.main(argv)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -136,10 +146,17 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("cluster-text",
                        help="cross-track: template+prose over a generic text corpus (Track E/H)")
     c.add_argument("path", help="JSON list of strings/objects, or a dir of .txt/.md")
-    c.add_argument("--k", type=int, default=4)
+    c.add_argument("--k", type=int, default=None, help="shingle size (default: adapt to length)")
     c.add_argument("--threshold", type=float, default=0.5)
     c.add_argument("--json", default=None)
     c.set_defaults(func=_cmd_clustertext)
+
+    r = sub.add_parser("real-eval",
+                       help="real Amazon background + injected campaigns (specificity + recall)")
+    r.add_argument("--base", default="data/raw")
+    r.add_argument("--download", action="store_true", help="download the Amazon category if missing")
+    r.add_argument("--campaigns", type=int, default=4)
+    r.set_defaults(func=_cmd_realeval)
     return p
 
 

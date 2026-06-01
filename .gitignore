@@ -22,3 +22,6 @@ data/raw/
 *.swp
 .idea/
 .vscode/
+data/raw/
+data/crosstrack_demo.json
+.mypy_cache/

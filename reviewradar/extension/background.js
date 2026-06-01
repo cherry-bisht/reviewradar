@@ -1,25 +1,47 @@
 // ReviewRadar — background service worker.
 // The content script can't always fetch the local API directly (page CSP /
 // connect-src). The service worker holds the host permission and is not bound by
-// the page's CSP, so it does the POST /scan and relays the result back.
+// the page's CSP, so it performs the HTTP calls and relays results back.
 
-const API = "http://127.0.0.1:8000/scan";
+const BASE = "http://127.0.0.1:8000";
+
+function call(path, opts) {
+  return fetch(BASE + path, opts).then((r) => r.json());
+}
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === "scan") {
-    fetch(API, {
+  if (!msg) return;
+
+  // Score THIS page in isolation (template/burst/account/prose).
+  if (msg.type === "scan") {
+    call("/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(msg.payload),
     })
-      .then((r) => r.json())
       .then((data) => sendResponse({ ok: true, data }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
-    return true; // keep the message channel open for the async response
+    return true;
   }
-  if (msg && msg.type === "ping") {
-    fetch(API.replace("/scan", "/health"))
-      .then((r) => r.json())
+
+  // Accumulate this page across the session, then re-scan EVERYTHING (ring fires).
+  if (msg.type === "aggregate") {
+    call("/aggregate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(msg.payload),
+    })
+      .then((summary) =>
+        call("/aggregate/scan").then((scores) =>
+          sendResponse({ ok: true, summary, scores })
+        )
+      )
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg.type === "ping") {
+    call("/health")
       .then((data) => sendResponse({ ok: true, data }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;

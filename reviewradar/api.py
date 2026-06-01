@@ -1,14 +1,21 @@
 """Local scoring API the browser extension calls.
 
-POST /scan  {"reviews": [...]}  or  {"product_id": "...", "reviews": [...]}
-            -> [ProductScore, ...]  (JSON)
-GET  /health -> {"ok": true, "engine": ...}
+POST /scan           {"reviews":[...]} | {"product_id":..,"reviews":[...]}
+                     -> [ProductScore, ...]   (scores ONE page, in isolation)
+POST /aggregate      same payload; accumulates across pages, returns store summary
+GET  /aggregate/scan -> [ProductScore, ...] over EVERYTHING seen this session
+                     (this is where the cross-product **ring** signal can fire)
+GET  /health         -> {"ok": true, "engine": ...}
 
 Prefers FastAPI + uvicorn when installed; otherwise falls back to a dependency-free
 ``http.server`` implementation that exposes the identical routes and CORS headers,
-so the extension works either way. (Live single-page scrapes contain one product,
-so the ring signal — which is cross-product — won't fire there; template/burst/
-account/prose still do. This is expected and documented.)
+so the extension works either way.
+
+On a single page, only template/burst/account/prose can fire — the **ring** signal
+is cross-product. The ``/aggregate`` endpoints fix that: as you browse, each page's
+reviews are accumulated and the full engine (ring included) is re-run over the union,
+so coordination that spans products becomes visible. See ``aggregate.py`` and
+``docs/EXTENSION.md``.
 """
 
 from __future__ import annotations
@@ -17,6 +24,10 @@ import json
 
 from . import ingest
 from .score import scan as scan_reviews
+from .aggregate import AggregateStore
+
+# Process-local aggregation store shared by both server implementations.
+_STORE = AggregateStore()
 
 try:
     from .features.template import _HAVE_DATASKETCH
@@ -57,6 +68,23 @@ def _build_fastapi():
         except Exception as e:  # noqa: BLE001
             return JSONResponse({"error": str(e)}, status_code=400)
 
+    @app.post("/aggregate")
+    async def aggregate(request: Request):
+        data = await request.json()
+        try:
+            return JSONResponse(_STORE.add(data))
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.get("/aggregate/scan")
+    def aggregate_scan():
+        return JSONResponse(_STORE.scan())
+
+    @app.post("/aggregate/clear")
+    def aggregate_clear():
+        _STORE.clear()
+        return JSONResponse({"ok": True})
+
     return app
 
 
@@ -84,20 +112,31 @@ def _serve_stdlib(host: str, port: int):
             self.end_headers()
 
         def do_GET(self):
-            if self.path.rstrip("/") in ("", "/health"):
+            path = self.path.rstrip("/")
+            if path in ("", "/health"):
                 self._json(_engine_info())
+            elif path == "/aggregate/scan":
+                self._json(_STORE.scan())
             else:
                 self._json({"error": "not found"}, 404)
 
         def do_POST(self):
-            if self.path.rstrip("/") != "/scan":
+            path = self.path.rstrip("/")
+            if path not in ("/scan", "/aggregate", "/aggregate/clear"):
                 self._json({"error": "not found"}, 404)
                 return
             length = int(self.headers.get("Content-Length", 0))
             raw = self.rfile.read(length) if length else b"{}"
             try:
+                if path == "/aggregate/clear":
+                    _STORE.clear()
+                    self._json({"ok": True})
+                    return
                 data = json.loads(raw or b"{}")
-                self._json(scan_payload(data))
+                if path == "/aggregate":
+                    self._json(_STORE.add(data))
+                else:
+                    self._json(scan_payload(data))
             except Exception as e:  # noqa: BLE001
                 self._json({"error": str(e)}, 400)
 

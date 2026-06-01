@@ -83,6 +83,7 @@ def analyze(reviews: list[Review], first_seen: dict[str, float] | None = None,
             if best is None or z > best[0]:
                 best = (z, w, i, run)
 
+    assert best is not None  # counts is non-empty here, so the window loop set best
     z, w, i, win_count = best
     win_start = start.timestamp() + i * _DAY
     win_end = win_start + w * _DAY

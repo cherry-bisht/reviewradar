@@ -78,10 +78,32 @@ class CrossTrackResult:
         }
 
 
-def analyze_documents(docs: list[tuple[str, str]], shingle_k: int = 4,
-                      threshold: float = 0.5) -> CrossTrackResult:
+def _adaptive_shingle_k(docs: list[tuple[str, str]], requested: int | None) -> int:
+    """Short docs (SEO snippets, social posts) leave too few k-shingles to collide
+    after noun/number stripping. Drop k for short corpora so a genuine 3-doc template
+    still clusters. ``requested=None`` -> auto; an explicit value is respected."""
+    if requested is not None:
+        return requested
+    from .text_norm import normalize, tokens
+    lengths = [len(tokens(normalize(t, None))) for _, t in docs]
+    med = sorted(lengths)[len(lengths) // 2] if lengths else 0
+    if med < 12:
+        return 2
+    if med < 30:
+        return 3
+    return 4
+
+
+def analyze_documents(docs: list[tuple[str, str]], shingle_k: int | None = None,
+                      threshold: float = 0.5, min_cluster_size: int = 2) -> CrossTrackResult:
+    """Cluster documents by reused skeleton. ``shingle_k=None`` adapts to doc length.
+
+    ``min_cluster_size`` defaults to 2 (not 3) for the cross-track use: in SEO/social,
+    even a 2-document reused skeleton is meaningful coordination evidence."""
     reviews = _docs_to_reviews(docs)
-    cfg = template.TemplateConfig(shingle_k=shingle_k, confirm_jaccard=threshold)
+    k = _adaptive_shingle_k(docs, shingle_k)
+    cfg = template.TemplateConfig(shingle_k=k, confirm_jaccard=threshold,
+                                  min_cluster_size=min_cluster_size)
     clusters = template.cluster(reviews, product_name=None, cfg=cfg)
     # map member indices back to doc ids + a representative snippet
     enriched = []
@@ -136,13 +158,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Run ReviewRadar's template+prose engine over a generic text corpus.")
     ap.add_argument("path", help="JSON list of strings/objects, or a dir of .txt/.md")
-    ap.add_argument("--k", type=int, default=4, help="shingle size (default 4)")
+    ap.add_argument("--k", type=int, default=None,
+                    help="shingle size (default: adapt to document length)")
     ap.add_argument("--threshold", type=float, default=0.5, help="cluster Jaccard threshold")
+    ap.add_argument("--min-cluster", type=int, default=2, help="min docs to call a cluster")
     ap.add_argument("--json", help="write the full result as JSON to this path")
     args = ap.parse_args(argv)
 
     docs = load_documents(args.path)
-    res = analyze_documents(docs, shingle_k=args.k, threshold=args.threshold)
+    res = analyze_documents(docs, shingle_k=args.k, threshold=args.threshold,
+                            min_cluster_size=args.min_cluster)
     print(format_report(res))
     if args.json:
         Path(args.json).write_text(json.dumps(res.to_dict(), indent=2), encoding="utf-8")

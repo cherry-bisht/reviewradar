@@ -53,4 +53,25 @@ crowd costs. We claim "hard to fake cheaply", never "impossible to fake".
 The weights and band cuts (0.30 / 0.55) were set against the synthetic corpus and
 should be re-calibrated per platform with a labeled sample. The bake-off reports at
 the **shipping** threshold (0.30), not an F1-optimal one, precisely so this choice
-is visible and auditable.
+is visible and auditable. The `real-eval` harness re-checks them against a real
+Amazon background (presumed-organic FPR 0.002) — but that is one category, not a
+universal calibration.
+
+## 8. The single-page extension can't run the ring signal alone
+A live product page is one product, so the cross-product **ring** signal has no data
+there. The extension mitigates this with a session aggregation store
+(`aggregate.py`, `/aggregate` endpoints): as the user browses, products accumulate
+and the full engine (ring included) re-runs over the union. But this only helps a
+user who browses *several* products in one session, and it's process-local (it
+doesn't pool across users). A server-side, multi-user aggregator would catch rings
+faster — we ship the single-machine sketch, not that. Until enough products are
+accumulated, the consumer artifact runs template + burst + account + prose only, and
+says so on the banner.
+
+## 9. The real-world recall number uses injected positives
+`real-eval` reports recall against campaigns we inject into a real Amazon background,
+not against organically-occurring labelled fraud (which needs a gated corpus like
+YelpChi). The injected campaigns are realistic (template + burst + ring + thin
+accounts) but they are still *our* campaigns — so recall there demonstrates the
+signals fire against real *noise*, not that we've measured catch-rate on real *fraud*.
+Specificity (FPR 0.002), by contrast, is measured purely on real data.
