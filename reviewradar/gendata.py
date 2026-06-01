@@ -111,7 +111,8 @@ def _ts_spread(rng: random.Random, start: float, span: float, n: int, front_load
 def generate(seed: int = 7,
              n_coordinated: int = 8,
              n_clean: int = 20,
-             n_sparse: int = 6) -> tuple[list[dict], dict[str, int]]:
+             n_sparse: int = 6,
+             n_sparse_ring: int = 2) -> tuple[list[dict], dict[str, int]]:
     rng = random.Random(seed)
     reviews: list[dict] = []
     labels: dict[str, int] = {}
@@ -196,6 +197,30 @@ def generate(seed: int = 7,
             timestamp=_day(t), text=_clean_text(rng),
             verified_purchase=rng.random() < 0.9, account_age_days=rng.randint(90, 3000),
         ))
+
+    # ---- sparse-ring campaign (the ring-sparsity adversarial case) -----------
+    # A thin ring that co-reviews ONLY 2 products, with VARIED text (template stays
+    # quiet) spread over weeks (burst stays quiet). Detection must rely entirely on
+    # the tight/dense reviewer-ring path — the case the broad path used to miss.
+    sr_products = [f"sparsering-product-{i+1:02d}" for i in range(n_sparse_ring)]
+    sr_accounts = [f"sparsering-acct-{i+1:02d}" for i in range(18)]
+    sr_launch = rng.uniform(60, 500)
+    for pid in sr_products:
+        labels[pid] = 1
+        for acct in sr_accounts:                      # the thin ring, on every sr product
+            reviews.append(dict(
+                product_id=pid, reviewer_id=acct, rating=5,
+                timestamp=_day(sr_launch + rng.uniform(0, 60)),   # spread -> weak burst
+                text=_clean_text(rng),                            # varied -> weak template
+                verified_purchase=False, account_age_days=rng.randint(1, 25),
+            ))
+        for _ in range(rng.randint(20, 40)):          # organic camouflage
+            reviews.append(dict(
+                product_id=pid, reviewer_id=rng.choice(clean_pool),
+                rating=rng.choices([5, 4, 3, 2, 1], weights=[40, 30, 15, 8, 7])[0],
+                timestamp=_day(sr_launch + rng.uniform(0, 220)), text=_clean_text(rng),
+                verified_purchase=rng.random() < 0.85, account_age_days=rng.randint(120, 2500),
+            ))
 
     # ---- sparse products ------------------------------------------------------
     for si in range(n_sparse):

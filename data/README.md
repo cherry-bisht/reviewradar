@@ -9,9 +9,24 @@ python -m reviewradar bakeoff --reviews data/reviews.json --labels data/labels.j
 ```
 
 The synthetic corpus injects the exact structures ReviewRadar targets (template
-clusters, launch bursts, a reviewer ring, thin accounts) plus the honest negatives
-it must not flag (a viral-but-clean product, sparse products). It is deterministic:
-same seed → identical corpus → reproducible numbers.
+clusters, launch bursts, a broad reviewer ring, a **sparse 2-product ring**, thin
+accounts) plus the honest negatives it must not flag (a viral-but-clean product,
+sparse products). It is deterministic: same seed → identical corpus → reproducible
+numbers.
+
+## Ott corpus — auto-loaded (real, openly downloadable)
+
+The **Ott et al. deceptive-opinion-spam** corpus (1,600 gold-labeled reviews) is
+fetched by `download.sh` (or `python -m reviewradar ott-eval --download`) and then
+parsed automatically by `reviewradar/corpora.py`:
+
+```bash
+bash data/download.sh                  # fetches + extracts op_spam_v1.4 into data/raw/
+python -m reviewradar ott-eval         # prose AUC + "template stays quiet on independent fakes"
+```
+
+Ott has no reviewer/product/timestamp metadata, so it validates the text signals
+only — see the honest framing in `reviewradar/ott.py` and the README Bake-Off.
 
 ## Real labeled corpora (recommended for the Bake-Off)
 

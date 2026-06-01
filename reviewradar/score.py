@@ -36,7 +36,11 @@ class Scanner:
         self.reviews = reviews
         self.by_product = group_by_product(reviews)
         self.profiles = account.build_profiles(reviews)
-        self.rings = ring.detect_rings(reviews, self.cfg.ring_cfg)
+        # Per-reviewer *provenance* thinness feeds the tight/dense ring path so it
+        # only fires on blocks of new/unverified accounts — never legitimate
+        # complementary-purchase clusters of aged, verified buyers.
+        self.thinness = {rid: p.ring_thinness for rid, p in self.profiles.items()}
+        self.rings = ring.detect_rings(reviews, self.cfg.ring_cfg, thinness=self.thinness)
         self.first_seen: dict[str, float] = {}
         for r in sorted(reviews, key=lambda r: r.epoch):
             if r.epoch > 86400:
@@ -96,24 +100,27 @@ class Scanner:
         """Only *verifiable structural* signals (ring, template) may floor a score —
         never burst, account, or prose (those can fire on honest cohorts). Thresholds
         are set above what coincidental near-duplication produces in large organic
-        cohorts, so a clean blockbuster product is not floored."""
+        cohorts, so a clean blockbuster product is not floored.
+
+        The ring's ``verifiable``/``strong`` flags come from ``ring.analyze`` and cover
+        BOTH a wide broad-path ring AND a tight dense block of thin accounts sharing
+        as few as two products (the ring-sparsity fix)."""
         t, r = sigs["template"], sigs["ring"]
-        ring_members = len(r.detail.get("ring_members_here", []))
+        ring_members = r.detail.get("n_members_here", len(r.detail.get("ring_members_here", [])))
         ring_shared = len(r.detail.get("shared_products", []))
         largest = t.detail.get("largest_cluster", 0)
         clustered = t.detail.get("clustered_fraction", 0.0)
-        has_ring = ring_members >= 4 and ring_shared >= 5
         big_template = largest >= max(5, 0.1 * n) and clustered >= 0.35
 
         # Strong, verifiable structure -> "likely coordinated".
-        if has_ring and r.score >= 0.4:
+        if r.detail.get("strong"):
             return BAND_COORDINATED, (
                 f"reviewer ring: {ring_members} ring accounts sharing {ring_shared} products")
         if big_template:
             return BAND_COORDINATED, (
                 f"template cluster: {largest} reviews share one skeleton")
         # A verifiable but smaller structure -> "worth a look".
-        if has_ring:
+        if r.detail.get("verifiable"):
             return BAND_LOOK, (
                 f"reviewer ring present: {ring_members} accounts share {ring_shared} products")
         return 0.0, None

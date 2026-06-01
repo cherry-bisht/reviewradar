@@ -68,6 +68,26 @@ class ReviewerProfile:
             comps.append(_clamp((3 - self.tenure_days) / 3))   # all activity in a tiny window
         return sum(comps) / len(comps) if comps else 0.0
 
+    @property
+    def ring_thinness(self) -> float:
+        """A STRICTER thinness used only to gate the tight/dense ring path.
+
+        It uses ONLY account *provenance* — new account + unverified purchase — and
+        deliberately ignores rating-monotony and low review-count, because honest
+        low-activity buyers exhibit those too. The thing that separates a paid ring
+        account from an honest complementary-purchase buyer ("phone" + "case") is
+        that the ring account is freshly created and didn't really buy. When NEITHER
+        provenance signal is available we return 0.0 (neutral) so the tight path
+        simply doesn't fire rather than guessing — see WHERE_IT_FAILS #4."""
+        comps: list[float] = []
+        if self.verified_ratio is not None:
+            comps.append(1.0 - self.verified_ratio)
+        if self.account_age_days is not None:
+            comps.append(_clamp((45 - self.account_age_days) / 45))
+        if self.tenure_days is not None and self.n_reviews >= 3:
+            comps.append(_clamp((3 - self.tenure_days) / 3))
+        return sum(comps) / len(comps) if comps else 0.0
+
     def to_dict(self) -> dict:
         return {
             "reviewer_id": self.reviewer_id,

@@ -81,9 +81,9 @@ ReviewRadar outputs a calibrated **suspicion score with the contributing evidenc
 
 **Signal 2 — Temporal burst / co-bursting** (`features/burst.py`). Build the per-product arrival series, compute a *robust* baseline (median + MAD), and flag windows where the count z-score is high **and** the rating distribution collapses toward one extreme. Co-bursting — many *first-time* reviewers in the same window — sharpens it. The robust baseline keeps a genuinely viral product from auto-flagging.
 
-**Signal 3 — Reviewer ring** (`features/ring.py`). The strongest signal and the hardest to fake. Build a bipartite reviewer↔product graph; the suspicious structure is a dense block — accounts that review the same set of otherwise-unrelated products together far more than chance (the FRAUDAR / dense-subgraph idea). Robust to camouflage: padding a ring account with a few honest reviews doesn't dissolve the dense block. A single shared product is noise; a handful is a ring.
+**Signal 3 — Reviewer ring** (`features/ring.py`). The strongest signal and the hardest to fake. Build a bipartite reviewer↔product graph; the suspicious structure is a dense block — accounts that review the same set of otherwise-unrelated products together far more than chance (the FRAUDAR / dense-subgraph idea). Robust to camouflage: padding a ring account with a few honest reviews doesn't dissolve the dense block. **Two detectors run and merge:** a *broad* path (a wide ring sharing ≥5 products) and a *tight/dense* path (a block of new/unverified accounts co-reviewing as few as **2** products). The tight path closes a real blind spot — a ring spread thin across only two products produces no broad-path edges — and it is gated on account *provenance* (new + unverified), so a legitimate complementary-purchase cluster of aged, verified buyers (phone + case) never forms a ring.
 
-**Signal 4 — Account behavior** (`features/account.py`). Per-reviewer features that corroborate the cohort signals: lifetime review count, verified-purchase ratio, rating monotony (only-ever-5★), account age, burst tenure. Degrades gracefully to whatever metadata is available.
+**Signal 4 — Account behavior** (`features/account.py`). Per-reviewer features that corroborate the cohort signals: lifetime review count, verified-purchase ratio, rating monotony (only-ever-5★), account age, burst tenure. A stricter *provenance-only* variant (`ring_thinness`, using just new-account + unverified) gates the tight ring path so it can't fire on honest monotone buyers. Degrades gracefully to whatever metadata is available.
 
 **Signal 5 — Prose register** (`features/prose.py`). The only per-review stylistic signal: filler density and a specificity deficit. Lowest weight because it false-positives on terse honest reviews; corroborates a cluster, never flags a lone review.
 
@@ -112,11 +112,14 @@ reviewradar/
   gendata.py           seeded synthetic labeled corpus generator
   bakeoff.py           confusion matrix, precision/recall/FPR, per-signal breakdown
   report.py            terminal + self-contained HTML report (cluster drill-down, arrival plot)
+  corpora.py           loaders for public labeled corpora (Ott; YelpChi pointers)
+  ott.py               real-corpus (Ott) review-level validation: prose AUC + template-quiet
+  crosstrack.py        cross-track adapter: template+prose over any text corpus (Track E/H)
   api.py               scoring API the extension calls (FastAPI, stdlib http.server fallback)
-  __main__.py          CLI: scan / bakeoff / serve / gen-data / demo
+  __main__.py          CLI: scan / bakeoff / serve / gen-data / demo / ott-eval / cluster-text
   extension/           MV3 browser extension (content script + overlay + demo page)
 data/                  corpus pointers + download.sh (real corpora not committed)
-tests/                 unittest suite (ingest, each signal, ring, end-to-end, bake-off)
+tests/                 unittest suite (ingest, each signal, ring-sparsity, crosstrack, e2e, bake-off)
 docs/WHERE_IT_FAILS.md the blind spots, stated plainly
 README.md  pyproject.toml  requirements.txt  run.sh  LICENSE(MIT)  CONTRIBUTING.md
 ```
@@ -127,27 +130,48 @@ README.md  pyproject.toml  requirements.txt  run.sh  LICENSE(MIT)  CONTRIBUTING.
 
 `python -m reviewradar bakeoff` reports a confusion matrix at the **shipping threshold (0.30)** — not an F1-optimal cut — plus **precision/recall per signal** so it's visible which signal carries the load, all at the **product/cluster level** (the unit the tool decides on). Single-review accuracy is mediocre by design; the bake-off says so rather than dressing it up.
 
-On the bundled synthetic corpus (35 products, 8 coordinated by construction):
+On the bundled synthetic corpus (37 products, 10 coordinated by construction — including
+**2 sparse-ring** campaigns that share only 2 products each, the adversarial case below):
 
 ```
 Confusion matrix @ combined suspicion >= 0.30
                  pred coordinated   pred clean
-  truth coord             8                0
+  truth coord            10                0
   truth clean             0               27
   precision 1.000   recall 1.000   FPR 0.000   F1 1.000
 
 Per-signal precision/recall @ score >= 0.30   (which signal carries the load)
   signal       prec  recall    FPR
-  template    1.000   1.000  0.000     <- structural, carries the load
-  ring        1.000   0.625  0.000     <- structural, zero false positives
+  template    1.000   0.800  0.000     <- structural; quiet on the 2 varied-text sparse rings
+  ring        1.000   0.700  0.000     <- structural, zero false positives; now catches sparse rings
   account     1.000   1.000  0.000
-  burst       0.727   1.000  0.111     <- fires on the viral-clean product...
-  prose       1.000   0.125  0.000     <- lowest weight, by design
+  burst       0.727   0.800  0.111     <- fires on the viral-clean product...
+  prose       1.000   0.100  0.000     <- lowest weight, by design
 ```
 
-Read the honest part: **burst alone has FPR 0.11** — the genuinely viral product (and two large clean ones) trip it. They are *not* flagged, because burst can never floor a score (`score.py:_coordination_floor`); they need a corroborating structural signal that never comes. That's the "viral ≠ fake" guarantee, measured rather than asserted. A perfect combined score on *synthetic* data is expected — the corpus is clean by construction; treat it as a calibration sanity check, not a real-world claim.
+Read the honest part: **burst alone has FPR 0.11** — the genuinely viral product (and two large clean ones) trip it. They are *not* flagged, because burst can never floor a score (`score.py:_coordination_floor`); they need a corroborating structural signal that never comes. That's the "viral ≠ fake" guarantee, measured rather than asserted. A perfect *combined* score on *synthetic* data is expected — the corpus is clean by construction; treat it as a calibration sanity check, not a real-world claim.
 
-For real numbers, use the public labeled corpora (`data/download.sh`): **YelpChi/NYC/Zip** (primary — has the reviewer/product/timestamp metadata the burst and ring signals need), **Ott et al.** deceptive opinion spam (text/template baseline), and **Amazon** dumps (scale + account behavior). The Yelp "filtered" flag is an adjacent-to-truth proxy, not identical to it (`docs/WHERE_IT_FAILS.md` #5).
+**Ring-sparsity (a fixed blind spot, measured).** A thin ring that co-reviews only *two* products used to score **0.00** on the ring signal and slip through clean. The tight/dense detector now catches it: the bundled `sparsering-product-*` items score **0.55 (coordinated)** via an 18-account tight ring — while the FP rate stays at **0.0**, because the path is gated on account provenance. See `tests/test_ring_sparsity.py` for the before/after and the complementary-purchase negative.
+
+### Real corpus — Ott deceptive-opinion-spam (`python -m reviewradar ott-eval`)
+
+ReviewRadar is a *cohort* detector and the openly-downloadable Ott corpus has **no reviewer/product/timestamp metadata**, so this is an honest *review-level text-signal* check, not a test of the cohort engine. It validates two claims on 1,600 gold-labeled reviews:
+
+```
+1) PROSE signal vs gold labels:  AUC 0.534  (deceptive 0.098 vs truthful 0.075)
+   -> text alone is weak; this is WHY prose is the lowest-weight signal (0.08).
+2) TEMPLATE stays QUIET on independent fakes:
+   ott:*:deceptive clustered_fraction ~ 0.000   (no shared skeleton)
+   -> Ott's fakes were each written by a different Turker. They are fabrications,
+      NOT a campaign. ReviewRadar correctly refuses to manufacture a "ring" here.
+      Coordination != fabrication — the whole thesis, demonstrated on real data.
+```
+
+For the cohort signals (burst, ring) on real data, use **YelpChi/NYC/Zip** (registration-gated; `data/download.sh` documents access) — it carries the reviewer/product/timestamp metadata they need. The Yelp "filtered" flag is an adjacent-to-truth proxy, not identical to it (`docs/WHERE_IT_FAILS.md` #5).
+
+### Cross-track reuse — `cluster-text` *(bonus)*
+
+The template+prose engine isn't review-specific. `python -m reviewradar cluster-text <docs.json|dir>` runs the same MinHash/LSH clustering over any text corpus — SEO content farms (Track E) or social bot posts (Track H) — and reports the reused skeletons. Same cohort thesis: independent authors don't share a skeleton; a spinning operation does.
 
 ---
 
@@ -174,9 +198,10 @@ The honesty is part of the design — see [`docs/WHERE_IT_FAILS.md`](docs/WHERE_
 ## Deliverables & bonus challenges claimed
 
 - ✅ Working CLI (`scan` → per-product suspicion + cluster drill-down + HTML report), a FastAPI endpoint, and an MV3 browser-extension overlay.
-- ✅ **The Bake-Off** (+5) — confusion matrix + per-signal precision/recall at the shipping threshold.
+- ✅ **The Bake-Off** (+5) — confusion matrix + per-signal precision/recall at the shipping threshold, **plus a real-corpus run** (`ott-eval` on the 1,600-review Ott gold set).
 - ✅ **Live Fire** (+5) — the extension (and a self-contained demo page) on a real page.
-- ✅ **Open Source Ready** (+3) — MIT license, tests, `CONTRIBUTING.md`, installable package (`pip install -e .`), loadable extension.
+- ✅ **Open Source Ready** (+3) — MIT license, **30 tests**, `CONTRIBUTING.md`, installable package (`pip install -e .`), loadable extension.
+- ➕ **Cross-track reuse** — `cluster-text` runs the same template+prose engine over SEO/social text corpora (Track E/H).
 
 ## License
 

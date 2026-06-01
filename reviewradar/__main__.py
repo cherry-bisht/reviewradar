@@ -71,6 +71,22 @@ def _cmd_demo(args) -> int:
     return 0
 
 
+def _cmd_ott(args) -> int:
+    from . import ott
+    argv = ["--base", args.base]
+    if args.download:
+        argv.append("--download")
+    return ott.main(argv)
+
+
+def _cmd_clustertext(args) -> int:
+    from . import crosstrack
+    argv = [args.path, "--k", str(args.k), "--threshold", str(args.threshold)]
+    if args.json:
+        argv += ["--json", args.json]
+    return crosstrack.main(argv)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="reviewradar",
                                 description="Population-level slop detector for marketplace reviews.")
@@ -111,6 +127,19 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--top", type=int, default=None)
     d.add_argument("--no-color", action="store_true")
     d.set_defaults(func=_cmd_demo)
+
+    o = sub.add_parser("ott-eval", help="validate text signals on the real Ott corpus")
+    o.add_argument("--base", default="data/raw")
+    o.add_argument("--download", action="store_true", help="download the corpus if missing")
+    o.set_defaults(func=_cmd_ott)
+
+    c = sub.add_parser("cluster-text",
+                       help="cross-track: template+prose over a generic text corpus (Track E/H)")
+    c.add_argument("path", help="JSON list of strings/objects, or a dir of .txt/.md")
+    c.add_argument("--k", type=int, default=4)
+    c.add_argument("--threshold", type=float, default=0.5)
+    c.add_argument("--json", default=None)
+    c.set_defaults(func=_cmd_clustertext)
     return p
 
 
