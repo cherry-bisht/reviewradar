@@ -25,3 +25,4 @@ data/raw/
 data/raw/
 data/crosstrack_demo.json
 .mypy_cache/
+reviewradar_ui.html

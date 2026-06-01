@@ -47,14 +47,36 @@ def _engine_info() -> dict:
             "graph": "networkx" if _HAVE_NX else "stdlib"}
 
 
+def _demo_scores() -> list[dict]:
+    """Score the bundled seeded corpus — what the dashboard shows on load."""
+    from . import gendata
+    recs, _ = gendata.generate()
+    return [p.to_dict() for p in scan_reviews(ingest.load_records(recs))]
+
+
+def _dashboard_html() -> str:
+    from . import ui
+    return ui.render(engine=_engine_info())
+
+
 def _build_fastapi():
     from fastapi import FastAPI, Request
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
 
+    from fastapi.responses import HTMLResponse
+
     app = FastAPI(title="ReviewRadar", version="0.1.0")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                        allow_headers=["*"])
+
+    @app.get("/", response_class=HTMLResponse)
+    def dashboard():
+        return _dashboard_html()
+
+    @app.get("/demo")
+    def demo():
+        return JSONResponse(_demo_scores())
 
     @app.get("/health")
     def health():
@@ -111,9 +133,22 @@ def _serve_stdlib(host: str, port: int):
             self._cors()
             self.end_headers()
 
+        def _html(self, body: str, status=200):
+            payload = body.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self._cors()
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
         def do_GET(self):
             path = self.path.rstrip("/")
-            if path in ("", "/health"):
+            if path in ("", "/dashboard"):
+                self._html(_dashboard_html())
+            elif path == "/demo":
+                self._json(_demo_scores())
+            elif path == "/health":
                 self._json(_engine_info())
             elif path == "/aggregate/scan":
                 self._json(_STORE.scan())
@@ -144,8 +179,8 @@ def _serve_stdlib(host: str, port: int):
             pass
 
     httpd = ThreadingHTTPServer((host, port), Handler)
-    print(f"ReviewRadar API (stdlib http.server) on http://{host}:{port}  "
-          f"engine={_engine_info()}")
+    print(f"ReviewRadar (stdlib http.server) — dashboard at http://{host}:{port}/  "
+          f"· engine={_engine_info()}")
     httpd.serve_forever()
 
 
@@ -155,7 +190,8 @@ def serve(host: str = "127.0.0.1", port: int = 8000, prefer: str = "auto"):
         try:
             import uvicorn
             app = _build_fastapi()
-            print(f"ReviewRadar API (FastAPI) on http://{host}:{port}  engine={_engine_info()}")
+            print(f"ReviewRadar (FastAPI) — dashboard at http://{host}:{port}/  "
+                  f"· engine={_engine_info()}")
             uvicorn.run(app, host=host, port=port, log_level="warning")
             return
         except Exception as e:  # noqa: BLE001

@@ -71,6 +71,31 @@ def _cmd_demo(args) -> int:
     return 0
 
 
+def _cmd_ui(args) -> int:
+    """Write a self-contained dashboard with the scored demo corpus baked in, so it
+    opens straight from disk (no server needed for browsing)."""
+    from . import ingest, gendata, ui
+    from .score import scan as scan_reviews
+    try:
+        from .features.template import _HAVE_DATASKETCH
+        from .features.ring import _HAVE_NX
+    except Exception:
+        _HAVE_DATASKETCH = _HAVE_NX = False
+    if args.reviews:
+        scores = scan_reviews(ingest.load(args.reviews))
+    else:
+        recs, _ = gendata.generate()
+        scores = scan_reviews(ingest.load_records(recs))
+    engine = {"ok": True,
+              "minhash": "datasketch" if _HAVE_DATASKETCH else "stdlib",
+              "graph": "networkx" if _HAVE_NX else "stdlib"}
+    html = ui.render(scores=[p.to_dict() for p in scores], engine=engine)
+    Path(args.out).write_text(html, encoding="utf-8")
+    print(f"Static dashboard ({len(scores)} products) -> {args.out}")
+    print("Open it directly in a browser, or run `reviewradar serve` for live scanning.")
+    return 0
+
+
 def _cmd_ott(args) -> int:
     from . import ott
     argv = ["--base", args.base]
@@ -137,6 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--top", type=int, default=None)
     d.add_argument("--no-color", action="store_true")
     d.set_defaults(func=_cmd_demo)
+
+    u = sub.add_parser("ui", help="write a self-contained dashboard (opens from disk)")
+    u.add_argument("--out", default="reviewradar_ui.html")
+    u.add_argument("--reviews", default=None, help="score this file instead of the demo corpus")
+    u.set_defaults(func=_cmd_ui)
 
     o = sub.add_parser("ott-eval", help="validate text signals on the real Ott corpus")
     o.add_argument("--base", default="data/raw")
