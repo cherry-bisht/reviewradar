@@ -3,7 +3,7 @@
 // connect-src). The service worker holds the host permission and is not bound by
 // the page's CSP, so it performs the HTTP calls and relays results back.
 
-const BASE = "http://127.0.0.1:8000";
+const BASE = "http://127.0.0.1:8011";
 
 function call(path, opts) {
   return fetch(BASE + path, opts).then((r) => r.json());

@@ -35,6 +35,15 @@ try:
 except Exception:  # pragma: no cover
     _HAVE_DATASKETCH = _HAVE_NX = False
 
+# Hoist ``Request`` into module globals so the POST endpoints' ``request: Request``
+# annotation resolves under ``from __future__ import annotations`` (PEP 563 turns it
+# into the string ``"Request"``, which FastAPI looks up in the function's module
+# globals — not in ``_build_fastapi``'s locals where it would otherwise be imported).
+try:  # pragma: no cover - optional dependency
+    from fastapi import Request
+except Exception:  # pragma: no cover
+    Request = None  # type: ignore[assignment,misc]
+
 
 def scan_payload(data) -> list[dict]:
     reviews = ingest.load_records(data)
